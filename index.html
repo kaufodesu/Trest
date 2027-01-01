@@ -177,10 +177,16 @@ body.focus[data-mini=br] .footerline .brand{left:auto;right:18px}
 body.focus[data-mini=tr] header{left:auto;right:18px}
 body.focus[data-mini=tr] .exitFocus{left:18px;right:auto}
 .miniLabel{display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:600;cursor:pointer}
-#showMini{appearance:none;cursor:pointer;width:44px;height:25px;padding:3px;border:0;background:var(--muted);border-radius:20px;margin:0}
-#showMini:before{display:block;content:"";width:19px;height:19px;background:var(--panel);border-radius:50%}
-#showMini:checked{background:var(--accent)}
-#showMini:checked:before{transform:translateX(19px)}
+.miniLabel input{appearance:none;cursor:pointer;width:44px;height:25px;padding:3px;border:0;background:var(--muted);border-radius:20px;margin:0}
+.miniLabel input:before{display:block;content:"";width:19px;height:19px;background:var(--panel);border-radius:50%}
+.miniLabel input:checked{background:var(--accent)}
+.miniLabel input:checked:before{transform:translateX(19px)}
+.miniLabel input:disabled{opacity:.4;cursor:not-allowed}
+#settings{position:relative}
+#settings[data-wake=active]:after,#settings[data-wake=paused]:after{content:"";position:absolute;right:3px;top:3px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+#settings[data-wake=paused]:after{background:transparent;box-shadow:inset 0 0 0 1px var(--muted)}
+.wakeInfo{display:flex;align-items:center;gap:12px;justify-content:space-between}
+#wakeRetry{flex:none;color:var(--accent);padding:8px 0}
 #corners{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
 #corners button{padding:11px 0;border-radius:8px;border:1px solid var(--line);font-size:13px;background:transparent;color:var(--muted)}
 #corners button[aria-pressed=true]{border-color:var(--accent);background:var(--soft);color:var(--accent)}
@@ -225,6 +231,11 @@ header{grid-template-columns:1fr auto;padding-inline:14px;gap:12px}
 <button class="iconBtn exitFocus" id="exit" aria-label="集中表示を終了" title="集中表示を終了"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 <footer><div class="footerline"><span class="live" id="status">LIVE</span><a id="source" href="https://www.dnc.ac.jp/albums/abm.php?d=753&amp;f=abm00017382.pdf#page=4" target="_blank" rel="noopener noreferrer">公式時間割</a></div></footer>
 <dialog class="settingsDialog" id="settingsDialog" aria-labelledby="settingsTitle"><div class="settingsInner"><div class="settingsHead"><h2 id="settingsTitle">表示設定</h2><button class="iconBtn" id="closeSettings" aria-label="設定を閉じる"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+<div class="settingGroup">
+<label class="miniLabel">画面を消さない<input type="checkbox" role="switch" id="keepAwake" aria-describedby="wakeNote"></label>
+<div class="wakeInfo"><small class="miniNote" id="wakeNote" role="status">このページを表示中は、画面が自動で消えなくなります。</small>
+<button type="button" class="rangeReset" id="wakeRetry" hidden>再試行</button></div>
+</div>
 <div class="settingGroup">
 <label class="miniLabel">小さい時計を表示<input type="checkbox" role="switch" id="showMini"></label>
 <div id="corners" role="group" aria-label="小さい時計の位置">
@@ -470,6 +481,71 @@ theme(get('ct2027-theme')==='light'?'light':'dark');$('theme').addEventListener(
 function focus(active){document.body.classList.toggle('focus',active);(active?$('exit'):$('focus')).focus()}
 $('focus').addEventListener('click',()=>focus(true));$('exit').addEventListener('click',()=>focus(false));
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('focus'))focus(false)});
+function setupWakeLock(){
+ const toggle=$('keepAwake'),note=$('wakeNote'),retry=$('wakeRetry'),settings=$('settings');
+ const key='ct2027-keep-awake';
+ function show(state,message){
+  note.textContent=message;
+  retry.hidden=state!=='paused';
+  settings.dataset.wake=state;
+  settings.title=state==='active'?'表示設定（画面の自動消灯を防止中）':state==='paused'?'表示設定（自動消灯の防止が停止中）':'表示設定';
+ }
+ if(!window.isSecureContext||typeof navigator.wakeLock?.request!=='function'){
+  toggle.disabled=true;
+  show('unsupported',window.isSecureContext?'このブラウザでは利用できません。':'HTTPSで開くと利用できます。');
+  return;
+ }
+ let lock=null,pending=false,away=false,generation=0;
+ const visible=()=>!away&&document.visibilityState==='visible';
+ const release=async handle=>{try{await handle.release()}catch{}};
+ async function sync(){
+  if(!toggle.checked||!visible()){
+   generation++;
+   const previous=lock;
+   lock=null;
+   if(previous)release(previous);
+   if(toggle.checked)show('waiting','このページに戻ると自動で再開します。');
+   else show('off','このページを表示中は、画面が自動で消えなくなります。');
+   return;
+  }
+  if(pending||lock&&!lock.released)return;
+  lock=null;
+  pending=true;
+  const turn=generation;
+  show('starting','画面の自動消灯を止めています…');
+  try{
+   const handle=await navigator.wakeLock.request('screen');
+   // The user may have switched tabs or turned the option off while waiting.
+   if(turn!==generation||!toggle.checked||!visible()){
+    release(handle);
+    return;
+   }
+   function onRelease(){
+    if(lock!==handle)return;
+    lock=null;
+    show('paused','端末が設定を解除しました。省電力モードや電池残量を確認してください。');
+   }
+   lock=handle;
+   if(handle.released){onRelease();return}
+   handle.addEventListener('release',onRelease,{once:true});
+   show('active','自動消灯を防止中です。別のタブやアプリに移ると一時停止します。');
+  }catch{
+   if(turn===generation)show('paused','自動消灯を防止できません。省電力モードやブラウザの設定を確認してください。');
+  }finally{
+   pending=false;
+   if(turn!==generation&&toggle.checked&&visible())sync();
+  }
+ }
+ toggle.checked=get(key)==='on';
+ toggle.addEventListener('change',()=>{save(key,toggle.checked?'on':'off');sync()});
+ retry.addEventListener('click',sync);
+ document.addEventListener('visibilitychange',sync);
+ window.addEventListener('pagehide',()=>{away=true;sync()});
+ window.addEventListener('pageshow',()=>{if(away){away=false;sync()}});
+ window.addEventListener('storage',e=>{if(e.key===key){toggle.checked=e.newValue==='on';sync()}});
+ sync();
+}
+setupWakeLock();
 initFaces();chooseFont(fontChoice);chooseUnits(unitStyle);applyType();if(document.fonts&&document.fonts.ready){document.fonts.ready.then(requestFit);document.fonts.addEventListener("loadingdone",requestFit)}window.addEventListener("resize",requestFit);setFields();setMode(mode);setInterval(tick,150);document.addEventListener('visibilitychange',tick);window.addEventListener('pageshow',tick);
 })();
 </script><script type="text/plain" id="font-licenses">
