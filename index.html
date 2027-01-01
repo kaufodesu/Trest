@@ -203,6 +203,17 @@ header{grid-template-columns:1fr auto;padding-inline:14px;gap:12px}
 .footerline{gap:6px;font-size:11px}
 }
 @media(max-width:360px){.mode{padding-inline:8px}.footerline #jstClock{font-size:15px}}
+.soundLink{display:flex;align-items:center;gap:9px;min-height:38px;padding:0 10px;margin-top:-8px;border:0;background:none;color:var(--muted);font-size:12px}
+.soundLink:hover,.soundLink span{color:var(--ink)}
+.soundLink svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.soundLink:after{content:"";width:5px;height:5px;border-top:1px solid;border-right:1px solid;transform:rotate(45deg)}
+#soundDialog{width:min(410px,calc(100% - 32px))}
+#toneOptions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#toneOptions button{position:relative;font-size:14px;font-weight:600;min-height:62px;justify-content:center}
+#toneOptions small{font-weight:400;font-size:11px}
+#toneOptions [aria-pressed=true]:after{content:"";position:absolute;right:12px;top:14px;width:5px;height:9px;border:solid var(--accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
+#soundPreview{width:100%;font-size:14px;background:var(--soft);border:1px solid var(--line);color:var(--accent);padding:12px;border-radius:8px;font-weight:600}
+#soundHint:empty{display:none}
 </style></head>
 <body>
 <header>
@@ -225,11 +236,26 @@ header{grid-template-columns:1fr auto;padding-inline:14px;gap:12px}
 <div class="presetRow" id="presets"><button class="preset" data-seconds="1500">25 min</button><button class="preset" data-seconds="2400">40 min</button><button class="preset" data-seconds="3600">60 min</button><button class="preset" data-seconds="4800">80 min</button><button class="preset" data-seconds="5400">90 min</button></div>
 <div class="custom" id="custom"><label><input id="hh" type="number" inputmode="numeric" min="0" max="999" step="1" aria-label="時間"> h</label><label><input id="mm" type="number" inputmode="numeric" min="0" max="59" step="1" aria-label="分"> m</label><label><input id="ss" type="number" inputmode="numeric" min="0" max="59" step="1" aria-label="秒"> s</label></div>
 <div class="controlRow"><button class="primary" id="play">START</button><button class="reset" id="reset">RESET</button></div>
+<button id="soundOpen" class="soundLink" aria-haspopup="dialog" aria-controls="soundDialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 5-2 6-2 8h16c0-2-2-3-2-8ZM10 20q2 2 4 0"/></svg>終了音<span id="soundSummary"></span></button>
 </div>
 </section>
 </main>
 <button class="iconBtn exitFocus" id="exit" aria-label="集中表示を終了" title="集中表示を終了"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 <footer><div class="footerline"><span class="live" id="status">LIVE</span><a id="source" href="https://www.dnc.ac.jp/albums/abm.php?d=753&amp;f=abm00017382.pdf#page=4" target="_blank" rel="noopener noreferrer">公式時間割</a></div></footer>
+<dialog class="settingsDialog" id="soundDialog" aria-labelledby="soundTitle"><div class="settingsInner">
+<div class="settingsHead"><h2 id="soundTitle">タイマーの終了音</h2><button class="iconBtn" id="soundClose" aria-label="終了音の設定を閉じる"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
+<div id="toneOptions" role="group" aria-label="音の種類">
+<button class="settingOption" data-tone="bell">ベル<small>やわらかな余韻</small></button>
+<button class="settingOption" data-tone="glass">グラス<small>澄んだ高い音</small></button>
+<button class="settingOption" data-tone="wood">ウッド<small>軽いノック音</small></button>
+<button class="settingOption" data-tone="sonar">ソナー<small>丸く響く低音</small></button>
+<button class="settingOption" data-tone="beep">電子音<small>短い連続音</small></button>
+<button class="settingOption" data-tone="off">無音<small>画面表示のみ</small></button>
+</div>
+<div class="rangeRow"><label for="soundVolume">音量<output id="soundValue" for="soundVolume"></output></label>
+<input type="range" min="0" max="100" step="5" id="soundVolume"></div>
+<div class="settingGroup"><button id="soundPreview">試聴する</button><small class="miniNote" id="soundHint" role="status"></small></div>
+</div></dialog>
 <dialog class="settingsDialog" id="settingsDialog" aria-labelledby="settingsTitle"><div class="settingsInner"><div class="settingsHead"><h2 id="settingsTitle">表示設定</h2><button class="iconBtn" id="closeSettings" aria-label="設定を閉じる"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div>
 <div class="settingGroup">
 <label class="miniLabel">画面を消さない<input type="checkbox" role="switch" id="keepAwake" aria-describedby="wakeNote"></label>
@@ -277,19 +303,125 @@ let target=Date.parse('2027-01-16T'+selected+':00+09:00');
 const maxMs=3599999000;
 let timer={duration:1500000,remaining:1500000,deadline:0,state:'idle'};
 try{const saved=JSON.parse(get('ct2027-timer'));if(saved&&Number.isFinite(saved.duration)&&saved.duration>=0&&saved.duration<=maxMs&&Number.isFinite(saved.remaining)&&saved.remaining>=0&&saved.remaining<=saved.duration&&['idle','running','paused','done'].includes(saved.state)&&Number.isFinite(saved.deadline)&&saved.deadline>=0)timer=saved}catch{}
+function setupTimerSound(){
+ const dialog=$('soundDialog'),volume=$('soundVolume'),preview=$('soundPreview'),hint=$('soundHint');
+ const options=[...$('toneOptions').querySelectorAll('button[data-tone]')];
+ const names={bell:'ベル',glass:'グラス',wood:'ウッド',sonar:'ソナー',beep:'電子音',off:'無音'};
+ // Pulse offsets, decay, then partials [frequency, relative level, decay multiplier].
+ const tones={
+  bell:[[0,.62],1.55,[[685,1,1],[1375,.24,.57],[2085,.07,.32]]],
+  glass:[[0,.32],1.3,[[1120,.84,1],[2840,.18,.55],[3620,.07,.35]]],
+  wood:[[0,.19,.38],.23,[[475,1,1],[815,.57,.56],[1580,.19,.3]]],
+  sonar:[[0,.86],1.28,[[395,1,1],[400,.42,.91],[790,.15,.55]]],
+  beep:[[0,.16,.32,.77,.93,1.09],.105,[[1030,.72,1],[3090,.07,1]]]
+ };
+ const Context=window.AudioContext||window.webkitAudioContext;
+ let tone=get('ct2027-tone'),level=Number(get('ct2027-volume')??40);
+ if(!options.some(b=>b.dataset.tone===tone))tone='bell';
+ if(!Number.isFinite(level)||level<0||level>100)level=40;
+ let ctx,alarm=null,sample=null;
+ const audible=()=>tone!=='off'&&level>0;
+ function render(){
+  for(const b of options)b.setAttribute('aria-pressed',String(b.dataset.tone===tone));
+  volume.value=level;
+  volume.disabled=tone==='off';
+  $('soundValue').textContent=level+'%';
+  $('soundSummary').textContent=!Context?'非対応':!audible()?'無音':names[tone]+' · '+level+'%';
+  preview.disabled=!Context||!audible();
+  preview.textContent=sample?'試聴を止める':'試聴する';
+  hint.textContent=!Context?'このブラウザでは終了音を利用できません。':!audible()?'タイマー終了時に音は鳴りません。':'';
+ }
+ function stop(group){
+  if(!group)return;
+  const now=ctx.currentTime;
+  group.bus.gain.setTargetAtTime(0,now,.004);
+  for(const node of group.nodes)node.stop(now+.025);
+ }
+ function stopPreview(){stop(sample);sample=null;render()}
+ function cancel(){stop(alarm);alarm=null;stopPreview()}
+ function unavailable(){hint.textContent='音を再生できません。ブラウザの音声設定を確認してください。'}
+ function play(deadline){
+  if(!Context||!audible())return null;
+  try{
+   if(!ctx||ctx.state==='closed')ctx=new Context();
+   if(ctx.state!=='running')ctx.resume().catch(unavailable);
+   const at=ctx.currentTime+Math.max(.02,(deadline-Date.now())/1000);
+   const group={at,bus:ctx.createGain(),nodes:[]};
+   group.bus.gain.value=.32*level/100;
+   group.bus.connect(ctx.destination);
+   const [offsets,length,partials]=tones[tone];
+   let lastEnd=0,last;
+   for(const offset of offsets)for(const [hz,weight,factor] of partials){
+    const start=at+offset,end=start+length*factor;
+    const node=ctx.createOscillator(),env=ctx.createGain();
+    node.frequency.value=hz;
+    node.connect(env);env.connect(group.bus);
+    env.gain.setValueAtTime(0,start);
+    env.gain.linearRampToValueAtTime(weight,start+(tone==='sonar' ? .04 : .005));
+    if(tone==='beep')env.gain.setValueAtTime(weight,end-.018);
+    env.gain.exponentialRampToValueAtTime(.0001,end);
+    node.start(start);node.stop(end+.01);
+    group.nodes.push(node);
+    if(end>lastEnd){lastEnd=end;last=node}
+   }
+   last.onended=()=>{
+    group.bus.disconnect();
+    if(sample===group){sample=null;render()}
+    if(alarm===group)alarm=null;
+   };
+   return group;
+  }catch{unavailable();return null}
+ }
+ function arm(){
+  cancel();
+  if(timer.state==='running'&&timer.deadline>Date.now())alarm=play(timer.deadline);
+ }
+ function finish(){
+  if(!alarm){render();return}
+  stopPreview();
+  // If the audio clock was suspended while wall time advanced, play on return.
+  if(ctx.state!=='running'||alarm.at-ctx.currentTime>.2){
+   stop(alarm);
+   alarm=play(Date.now());
+  }
+ }
+ function change(){
+  save('ct2027-tone',tone);save('ct2027-volume',level);
+  arm();
+ }
+ for(const b of options)b.addEventListener('click',()=>{tone=b.dataset.tone;change()});
+ volume.addEventListener('input',()=>{level=Number(volume.value);change()});
+ preview.addEventListener('click',()=>{
+  if(sample){stopPreview();return}
+  sample=play(Date.now());
+  if(sample)render();
+ });
+ $('soundOpen').addEventListener('click',()=>dialog.showModal());
+ $('soundClose').addEventListener('click',()=>dialog.close());
+ dialog.addEventListener('close',stopPreview);
+ dialog.addEventListener('click',e=>{if(e.target===dialog)dialog.close()});
+ render();
+ // A running timer restored after a reload needs a fresh user gesture.
+ if(Context&&timer.state==='running'&&timer.deadline>Date.now()&&audible()){
+  $('soundSummary').textContent='タップで音を有効にする';
+  document.addEventListener('click',()=>{if(!alarm&&timer.state==='running')arm()},{once:true,capture:true});
+ }
+ return {arm,cancel,finish};
+}
+const sound=setupTimerSound();
 function persist(){save('ct2027-timer',JSON.stringify(timer))}
 function setFields(){const n=Math.ceil(timer.duration/1000);$('hh').value=Math.floor(n/3600);$('mm').value=pad(Math.floor(n/60)%60);$('ss').value=pad(n%60)}
-function setDuration(n){const ms=Math.min(maxMs,Math.max(0,Math.trunc(n)*1000));timer={duration:ms,remaining:ms,deadline:0,state:'idle'};persist();setFields();tick();}
+function setDuration(n){sound.cancel();const ms=Math.min(maxMs,Math.max(0,Math.trunc(n)*1000));timer={duration:ms,remaining:ms,deadline:0,state:'idle'};persist();setFields();tick();}
 function fromFields(){const valid=(value,max)=>Math.max(0,Math.min(max,Math.trunc(Number(value)||0)));setDuration(valid($('hh').value,999)*3600+valid($('mm').value,59)*60+valid($('ss').value,59));}
 for(const id of ['hh','mm','ss'])$(id).addEventListener('change',fromFields);
 $('presets').addEventListener('click',e=>{const b=e.target.closest('button[data-seconds]');if(b&&timer.state!=='running')setDuration(Number(b.dataset.seconds))});
-function currentTimer(now){if(timer.state==='running'){const left=Math.min(timer.duration,Math.max(0,timer.deadline-now));if(left===0){timer.remaining=0;timer.state='done';timer.deadline=0;persist()}return left}return timer.remaining}
+function currentTimer(now){if(timer.state==='running'){const left=Math.min(timer.duration,Math.max(0,timer.deadline-now));if(left===0){timer.remaining=0;timer.state='done';timer.deadline=0;persist();sound.finish()}return left}return timer.remaining}
 $('play').addEventListener('click',()=>{
-if(timer.state==='running'){timer.remaining=currentTimer(Date.now());if(timer.remaining>0){timer.state='paused';timer.deadline=0;}}
-else{if(timer.state==='done'||timer.state==='idle')timer.remaining=timer.duration;if(timer.remaining>0){timer.deadline=Date.now()+timer.remaining;timer.state='running';}}
+if(timer.state==='running'){timer.remaining=currentTimer(Date.now());if(timer.remaining>0){timer.state='paused';timer.deadline=0;sound.cancel();}}
+else{if(timer.state==='done'||timer.state==='idle')timer.remaining=timer.duration;if(timer.remaining>0){timer.deadline=Date.now()+timer.remaining;timer.state='running';sound.arm();}}
 persist();tick();
 });
-$('reset').addEventListener('click',()=>{timer.remaining=timer.duration;timer.deadline=0;timer.state='idle';persist();tick()});
+$('reset').addEventListener('click',()=>{sound.cancel();timer.remaining=timer.duration;timer.deadline=0;timer.state='idle';persist();tick()});
 function remaining(now){return mode==='exam'?Math.max(0,target-now):currentTimer(now)}
 let lastTimerState='',faces=[],unitStyle=get('ct2027-units')||'jp',fontChoice=get('ct2027-font')||'neutral',lastN=0;
 if(!['jp','latin','colon'].includes(unitStyle))unitStyle='jp';
